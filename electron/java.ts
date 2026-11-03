@@ -151,12 +151,12 @@ const execFileAsync = promisify(execFile);
  * defends against a tampered or truncated download from the release host it
  * redirects to (GitHub), and against corrupted transfers.
  */
-export async function getAdoptiumAsset(version: JavaVersion): Promise<{ link: string; checksum: string }> {
+export async function getAdoptiumAsset(version: JavaVersion, forceX64 = false): Promise<{ link: string; checksum: string }> {
 	const platform = process.platform === 'win32' ? 'windows'
 		: process.platform === 'darwin' ? 'mac'
 			: 'linux';
 	// Adoptium has no Java 8 aarch64 build for macOS; use x64 via Rosetta 2.
-	const arch = (process.arch === 'arm64' && !(platform === 'mac' && version === 8))
+	const arch = (process.arch === 'arm64' && !forceX64 && !(platform === 'mac' && version === 8))
 		? 'aarch64' : 'x64';
 
 	const url = `https://api.adoptium.net/v3/assets/latest/${version}/hotspot`
@@ -414,21 +414,55 @@ async function extractTarGz(archivePath: string, targetDir: string): Promise<voi
 }
 
 /**
+ * Whether an installation must run on an x86_64 JVM.
+ *
+ * Non-New-Foundations builds use LWJGL 2 (lib/lwjgl.jar), whose macOS natives are
+ * x86_64-only, so on Apple Silicon they must run under Rosetta 2. LWJGL 3 builds
+ * ship arm64 natives and run natively.
+ */
+export function usesLegacyLwjgl(installationPath: string, exists: (p: string) => boolean = fs.existsSync): boolean {
+	return exists(path.join(installationPath, 'lib', 'lwjgl.jar'));
+}
+
+export function requiresX64Java(installationPath: string, platform: NodeJS.Platform = process.platform): boolean {
+	return platform === 'darwin' && usesLegacyLwjgl(installationPath);
+}
+
+/**
+ * Launcher-managed JRE directory name. x64 runtimes forced on an arm64 host get
+ * their own directory so they never clobber the native one.
+ */
+export function jreDirName(version: JavaVersion, forceX64 = false): string {
+	return forceX64 && process.arch !== 'x64' ? `jre${version}-x64` : `jre${version}`;
+}
+
+/** True if the JVM at `javaPath` runs as x86_64 (reads os.arch from the JVM itself). */
+export async function isX64Java(javaPath: string): Promise<boolean> {
+	try {
+		const { stderr } = await execFileAsync(versionProbePath(javaPath), ['-XshowSettings:properties', '-version']);
+		return /os\.arch = (x86_64|amd64)/.test(stderr);
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Download the specified Java runtime (Adoptium/Temurin) to the launcher's jre8/ or jre21/ directory.
  */
 export async function downloadJava(
 	version: JavaVersion,
 	launcherDir: string,
-	onProgress?: (percent: number) => void
+	onProgress?: (percent: number) => void,
+	forceX64 = false,
 ): Promise<string> {
-	const jreDir = path.join(launcherDir, `jre${version}`);
-	const tempFile = path.join(launcherDir, `jre${version}.tmp`);
+	const jreDir = path.join(launcherDir, jreDirName(version, forceX64));
+	const tempFile = `${jreDir}.tmp`;
 
 	console.log(`[Java] Downloading Java ${version} from Adoptium...`);
 
 	try {
 		// Download the archive
-		const { link, checksum } = await getAdoptiumAsset(version);
+		const { link, checksum } = await getAdoptiumAsset(version, forceX64);
 		await downloadFile(link, tempFile, onProgress);
 
 		// Verify before extracting — never unpack an archive we haven't authenticated.
@@ -752,12 +786,12 @@ export async function detectSystemJava(): Promise<Array<{ version: string; path:
  *   2. System-installed Java matching the required version
  *   3. Returns null if not found (caller should trigger download)
  */
-export async function resolveJavaPath(requiredVersion: JavaVersion, launcherDir: string): Promise<string | null> {
+export async function resolveJavaPath(requiredVersion: JavaVersion, launcherDir: string, forceX64 = false): Promise<string | null> {
 	// 1. Check bundled JRE.
 	// Adoptium/Temurin archives extract into a versioned subdirectory inside
 	// jreDir (e.g. jre8/jdk8u362-b09-jre/bin/java), so we must search
 	// recursively rather than assuming jreDir/bin/java exists directly.
-	const jreDir = path.join(launcherDir, `jre${requiredVersion}`);
+	const jreDir = path.join(launcherDir, jreDirName(requiredVersion, forceX64));
 
 	if (fs.existsSync(jreDir)) {
 		const bundledJavaPath = findJavaExecutableInDir(jreDir);
@@ -775,7 +809,13 @@ export async function resolveJavaPath(requiredVersion: JavaVersion, launcherDir:
 
 	// 2. Check system Java
 	const systemJavas = await detectSystemJava();
-	const matchingJava = systemJavas.find(j => parseInt(j.version, 10) === requiredVersion);
+	let matchingJava: (typeof systemJavas)[number] | undefined;
+	for (const j of systemJavas) {
+		if (parseInt(j.version, 10) !== requiredVersion) continue;
+		if (forceX64 && !(await isX64Java(j.path))) continue;
+		matchingJava = j;
+		break;
+	}
 
 	if (matchingJava) {
 		console.log(`[Java] Using system Java ${requiredVersion}: ${matchingJava.path}`);
@@ -804,35 +844,39 @@ export async function resolveJavaPath(requiredVersion: JavaVersion, launcherDir:
 export async function ensureJava(
 	version: JavaVersion,
 	launcherDir: string,
-	opts: { preferredPath?: string } = {},
+	opts: { preferredPath?: string; forceX64?: boolean } = {},
 	// Dependencies are injectable for testing; production callers use the defaults.
 	deps: {
 		exists?: (p: string) => boolean;
 		check?: typeof checkJavaExecutable;
 		resolve?: typeof resolveJavaPath;
 		download?: typeof downloadJava;
+		isX64?: typeof isX64Java;
 	} = {},
 ): Promise<{ path: string; downloaded: boolean; usedPreferred: boolean }> {
 	const exists = deps.exists ?? fs.existsSync;
 	const check = deps.check ?? checkJavaExecutable;
 	const resolve = deps.resolve ?? resolveJavaPath;
 	const download = deps.download ?? downloadJava;
+	const isX64 = deps.isX64 ?? isX64Java;
+	const forceX64 = opts.forceX64 ?? false;
 
 	const preferred = opts.preferredPath?.trim();
 	if (preferred && exists(preferred)) {
 		const detected = await check(preferred);
 		// arch !== 32 accepts 64-bit and unknown; only a confirmed 32-bit JVM is rejected.
-		if (detected && detected.version === version && detected.arch !== 32) {
+		if (detected && detected.version === version && detected.arch !== 32
+			&& (!forceX64 || await isX64(preferred))) {
 			return { path: preferred, downloaded: false, usedPreferred: true };
 		}
 	}
 
-	const resolved = await resolve(version, launcherDir);
+	const resolved = await resolve(version, launcherDir, forceX64);
 	if (resolved) {
 		return { path: resolved, downloaded: false, usedPreferred: false };
 	}
 
-	const downloaded = await download(version, launcherDir);
+	const downloaded = await download(version, launcherDir, undefined, forceX64);
 	return { path: downloaded, downloaded: true, usedPreferred: false };
 }
 

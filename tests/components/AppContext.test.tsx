@@ -259,7 +259,7 @@ describe('AppContext Java pre-launch (ensure + persist)', () => {
     await act(async () => { fireEvent.click(screen.getByText('Launch21')); });
     await flush();
 
-    expect(ensure).toHaveBeenCalledWith(21, '/old/java8');
+    expect(ensure).toHaveBeenCalledWith(21, '/old/java8', '/tmp/sm21');
     expect(download).not.toHaveBeenCalled();
     expect(updateInstallation).not.toHaveBeenCalled();
     expect(launch).toHaveBeenCalledTimes(1);

@@ -21,7 +21,7 @@ import { storeGet, storeSet, storeDelete, storeClearAll, getManagedInstallRoot }
 import { fetchAllVersions, invalidateVersionCache } from './versions.js';
 import { startDownload, cancelDownload } from './downloader.js';
 import type { DownloadProgress } from './downloader.js';
-import { downloadJava, detectSystemJava, resolveJavaPath, getDefaultJavaPaths, findJavaExecutableInDir, ensureJava, isJavaVersion, JAVA_VERSIONS } from './java.js';
+import { downloadJava, detectSystemJava, resolveJavaPath, getDefaultJavaPaths, findJavaExecutableInDir, ensureJava, isJavaVersion, JAVA_VERSIONS, requiresX64Java } from './java.js';
 import { launchGame, stopGame, getGameStatus, getAllRunningGames, getLogPath, openLogLocation, clearServerLogFiles, getGraphicsInfo, listServerLogFiles, readServerLogFile, sendServerStdin, listChatFiles, readChatFile, getPlayTimeTotals, hasRunningGames } from './launcher.js';
 import { isSteamGamingMode, steamJoinArgs, steamJoinVersion } from './steam.js';
 import type { UpdateInfo } from './updater.js';
@@ -787,11 +787,12 @@ ipcMain.handle(IPC.JAVA_DOWNLOAD, async (_event, version: unknown) => {
   }
 });
 
-ipcMain.handle(IPC.JAVA_ENSURE, async (_event, version: unknown, preferredPath?: string) => {
+ipcMain.handle(IPC.JAVA_ENSURE, async (_event, version: unknown, preferredPath?: string, installationPath?: string) => {
   if (!isJavaVersion(version)) return { success: false, error: `Unsupported Java version: ${version}` };
   try {
     const launcherDir = getLauncherDir();
-    const result = await ensureJava(version, launcherDir, { preferredPath });
+    const forceX64 = typeof installationPath === 'string' && requiresX64Java(installationPath);
+    const result = await ensureJava(version, launcherDir, { preferredPath, forceX64 });
     return { success: true, ...result };
   } catch (error) {
     return { success: false, error: String(error) };
@@ -2993,12 +2994,20 @@ ipcMain.handle(
 /** Milliseconds to wait after window creation before sending the update-available event. */
 const WINDOW_READY_DELAY_MS = 2_000;
 
+/** How often the open launcher re-checks for a launcher self-update. */
+const UPDATE_RECHECK_INTERVAL_MS = 30 * 60 * 1000;
+let updateCheckInFlight = false;
+let lastNotifiedLauncherVersion: string | null = null;
+
 /**
- * Perform a background update check on launch and push a notification to the
- * renderer if a newer version is available.  Respects the user's
- * `checkForUpdates` and `useBetaChannel` launcher settings.
+ * Perform a background update check (on launch, then periodically) and push a
+ * notification to the renderer if a newer version is available.  Each version
+ * is announced once, so the modal doesn't re-open every interval.  Respects
+ * the user's `checkForUpdates` and `useBetaChannel` launcher settings.
  */
 async function runStartupUpdateCheck(): Promise<void> {
+  if (updateCheckInFlight) return;
+  updateCheckInFlight = true;
   try {
     const stored = storeGet('launcherSettings');
     let includePreReleases = false;
@@ -3009,7 +3018,8 @@ async function runStartupUpdateCheck(): Promise<void> {
     }
 
     const info = await checkForUpdates({ includePreReleases });
-    if (info.available) {
+    if (info.available && info.latestVersion !== lastNotifiedLauncherVersion) {
+      lastNotifiedLauncherVersion = info.latestVersion;
       // Delay so the window is fully loaded before the modal appears.
       setTimeout(() => {
         mainWindow?.webContents.send(IPC.UPDATER_UPDATE_AVAILABLE, info);
@@ -3018,6 +3028,8 @@ async function runStartupUpdateCheck(): Promise<void> {
   } catch (err) {
     // Non-fatal: silently swallow network / API errors on startup.
     console.warn('[updater] Startup check failed:', err);
+  } finally {
+    updateCheckInFlight = false;
   }
 }
 
@@ -3064,6 +3076,8 @@ app.whenReady().then(() => {
   // now import existing installs explicitly (Installations page / Launcher
   // Settings) via the LEGACY_SCAN_FOLDER handler.
   runStartupUpdateCheck();
+  const updateRecheck = setInterval(runStartupUpdateCheck, UPDATE_RECHECK_INTERVAL_MS);
+  app.once('will-quit', () => clearInterval(updateRecheck));
 
   // On Linux AppImage builds, re-register the launcher's icon and .desktop
   // entry every time the app starts.  This repairs the icon in file managers

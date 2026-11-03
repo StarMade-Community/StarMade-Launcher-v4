@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
 import { normalizePlaySession } from '../utils/playSession';
 import type { DataContextType, ManagedItem, Account, Version, DownloadStatus, DownloadProgress, LoginResult, RegisterResult, PlaySession, PlayTimeTotals } from '../types';
 import { isActivelyDownloading } from '../utils/downloadState';
@@ -41,6 +41,9 @@ const DEFAULT_SERVER: Omit<ManagedItem, 'id'> = {
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/** How often the open launcher re-checks the version manifests for new builds. */
+export const VERSION_RECHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 /** Returns true when running inside Electron with the full launcher bridge available. */
 const hasStore    = (): boolean => typeof window !== 'undefined' && typeof window.launcher?.store    !== 'undefined';
@@ -170,8 +173,13 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     // ── Fetch live versions after store is loaded ────────────────────────────
 
+    const versionsInFlight = useRef(false);
+    const downloadStatusesRef = useRef(downloadStatuses);
+    downloadStatusesRef.current = downloadStatuses;
+
     const refreshVersions = useCallback(async (invalidate = false) => {
         if (!hasVersions()) return;
+        versionsInFlight.current = true;
         setIsVersionsLoading(true);
         try {
             const liveVersions = await window.launcher.versions.fetch(invalidate);
@@ -194,6 +202,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         } catch (err) {
             console.warn('[DataContext] Could not fetch live versions:', err);
         } finally {
+            versionsInFlight.current = false;
             setIsVersionsLoading(false);
         }
     }, []);
@@ -202,6 +211,19 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (isLoaded) refreshVersions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isLoaded]);
+
+    // Keep checking for new builds while the launcher stays open. Skips a tick
+    // while a fetch is still running or a game download is active, so the
+    // version list never shifts under an in-progress install.
+    useEffect(() => {
+        if (!isLoaded) return;
+        const interval = setInterval(() => {
+            if (versionsInFlight.current) return;
+            if (Object.values(downloadStatusesRef.current).some(isActivelyDownloading)) return;
+            void refreshVersions(true);
+        }, VERSION_RECHECK_INTERVAL_MS);
+        return () => clearInterval(interval);
+    }, [isLoaded, refreshVersions]);
 
     const refreshPlayTime = useCallback(async (): Promise<void> => {
         if (!hasGame() || !window.launcher.game.getPlayTimeTotals) return;

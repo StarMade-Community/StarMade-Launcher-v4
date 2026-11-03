@@ -9,7 +9,7 @@ import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { app, shell } from 'electron';
-import { getRequiredJavaVersion, getJvmArgsForJava, MACOS_CLIENT_ARGS, resolveJavaPath, checkJavaExecutable } from './java.js';
+import { getRequiredJavaVersion, getJvmArgsForJava, MACOS_CLIENT_ARGS, resolveJavaPath, checkJavaExecutable, isX64Java, requiresX64Java, usesLegacyLwjgl } from './java.js';
 import { BrowserWindow } from 'electron';
 import { storeGet, storeSet } from './store.js';
 
@@ -451,6 +451,8 @@ export async function launchGame(options: LaunchOptions): Promise<LaunchResult> 
     // and crash.  When the versions don't match we ignore the custom path and
     // auto-resolve the correct runtime instead.
     let javaPath: string | null = null;
+    // LWJGL 2 builds on macOS have x86_64-only natives: run them on an x64 JVM (Rosetta 2).
+    const forceX64 = requiresX64Java(installationPath);
 
     if (customJavaPath) {
       if (fs.existsSync(customJavaPath)) {
@@ -463,6 +465,8 @@ export async function launchGame(options: LaunchOptions): Promise<LaunchResult> 
           console.warn(
             `[Launcher] Custom Java path ${customJavaPath} is 32-bit — falling back to auto-resolve (64-bit required for large heaps)`,
           );
+        } else if (detected && detected.version === requiredJavaVersion && forceX64 && !(await isX64Java(customJavaPath))) {
+          console.warn(`[Launcher] Custom Java path ${customJavaPath} is not x86_64 — this build needs an x64 JVM on macOS, falling back to auto-resolve`);
         } else if (detected && detected.version === requiredJavaVersion) {
           javaPath = customJavaPath;
         } else {
@@ -477,7 +481,7 @@ export async function launchGame(options: LaunchOptions): Promise<LaunchResult> 
     }
 
     if (!javaPath) {
-      javaPath = await resolveJavaPath(requiredJavaVersion, launcherDir);
+      javaPath = await resolveJavaPath(requiredJavaVersion, launcherDir, forceX64);
     }
 
     if (!javaPath) {
@@ -513,8 +517,8 @@ export async function launchGame(options: LaunchOptions): Promise<LaunchResult> 
     ];
 
     // macOS + GLFW/LWJGL3 requires -XstartOnFirstThread for client launches.
-    // Only applies to the modern versions (>= 0.3xx) that use LWJGL3.
-    if (process.platform === 'darwin' && !isServer && requiredJavaVersion !== 8) {
+    // LWJGL 2 builds (everything but New Foundations) use AWT and hang with it.
+    if (process.platform === 'darwin' && !isServer && !usesLegacyLwjgl(installationPath)) {
       jvmArgList.unshift(...MACOS_CLIENT_ARGS);
     }
 

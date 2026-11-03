@@ -3,7 +3,7 @@ import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 
-import { DataProvider, useData } from '../../contexts/DataContext';
+import { DataProvider, useData, VERSION_RECHECK_INTERVAL_MS } from '../../contexts/DataContext';
 import type { ManagedItem } from '../../types';
 
 const installations: ManagedItem[] = [
@@ -206,3 +206,38 @@ describe('DataContext selected installation persistence', () => {
   });
 });
 
+
+describe('DataContext periodic version re-check', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (window as unknown as { launcher?: unknown }).launcher;
+  });
+
+  it('re-fetches versions with cache invalidation on each interval tick', async () => {
+    vi.useFakeTimers();
+    const versionsFetch = vi.fn(async () => []);
+    (window as unknown as { launcher: unknown }).launcher = {
+      store: { get: vi.fn(async () => null), set: vi.fn() },
+      versions: { fetch: versionsFetch },
+    };
+
+    const { unmount } = render(
+      <DataProvider>
+        <TestHarness />
+      </DataProvider>,
+    );
+    await flushEffects();
+    expect(versionsFetch).toHaveBeenCalledTimes(1);
+    expect(versionsFetch).toHaveBeenLastCalledWith(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERSION_RECHECK_INTERVAL_MS);
+    });
+    expect(versionsFetch).toHaveBeenCalledTimes(2);
+    expect(versionsFetch).toHaveBeenLastCalledWith(true);
+
+    unmount();
+    await vi.advanceTimersByTimeAsync(VERSION_RECHECK_INTERVAL_MS);
+    expect(versionsFetch).toHaveBeenCalledTimes(2);
+  });
+});

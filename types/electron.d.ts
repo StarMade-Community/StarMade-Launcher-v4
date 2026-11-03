@@ -159,6 +159,7 @@ declare global {
         ensure: (
           version: 8 | 21 | 25,
           preferredPath?: string,
+          installationPath?: string,
         ) => Promise<{ success: boolean; path?: string; downloaded?: boolean; usedPreferred?: boolean; error?: string }>;
         /** Scan for system-installed Java versions. */
         detect: () => Promise<Array<{ version: string; path: string; source: string }>>;

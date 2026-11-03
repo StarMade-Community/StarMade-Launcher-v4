@@ -150,8 +150,9 @@ const launcherApi = {
     ensure: (
       version: 8 | 21 | 25,
       preferredPath?: string,
+      installationPath?: string,
     ): Promise<{ success: boolean; path?: string; downloaded?: boolean; usedPreferred?: boolean; error?: string }> =>
-      ipcRenderer.invoke(IPC.JAVA_ENSURE, version, preferredPath),
+      ipcRenderer.invoke(IPC.JAVA_ENSURE, version, preferredPath, installationPath),
 
     /** Scan for system-installed Java versions. */
     detect: (): Promise<Array<{ version: string; path: string; source: string }>> =>

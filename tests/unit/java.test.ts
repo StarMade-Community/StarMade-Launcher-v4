@@ -31,6 +31,7 @@ import {
   getSystemJavaSearchPaths,
   versionProbePath,
   ensureJava,
+  requiresX64Java,
   JAVA_21_ARGS,
   JAVA_25_ARGS,
   JAVA_8_ARGS,
@@ -404,6 +405,33 @@ describe('ensureJava', () => {
     });
     expect(result).toEqual({ path: '/downloaded/java21', downloaded: true, usedPreferred: false });
     expect(download).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a non-x64 preferred path and forces x64 resolve/download when required', async () => {
+    const resolve = vi.fn(async () => null);
+    const download = vi.fn(async () => '/downloaded/jre21-x64');
+    const result = await ensureJava(21, launcherDir, { preferredPath: '/arm/java', forceX64: true }, {
+      exists: () => true,
+      check: ok(21),
+      isX64: async () => false,
+      resolve: resolve as never,
+      download: download as never,
+    });
+    expect(result).toEqual({ path: '/downloaded/jre21-x64', downloaded: true, usedPreferred: false });
+    expect(resolve).toHaveBeenCalledWith(21, launcherDir, true);
+    expect(download).toHaveBeenCalledWith(21, launcherDir, undefined, true);
+  });
+});
+
+describe('requiresX64Java', () => {
+  it('is true only for LWJGL 2 installs on macOS', () => {
+    const legacy = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-legacy-'));
+    fs.mkdirSync(path.join(legacy, 'lib'));
+    fs.writeFileSync(path.join(legacy, 'lib', 'lwjgl.jar'), '');
+    const nf = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-nf-'));
+    expect(requiresX64Java(legacy, 'darwin')).toBe(true);
+    expect(requiresX64Java(nf, 'darwin')).toBe(false);
+    expect(requiresX64Java(legacy, 'win32')).toBe(false);
   });
 });
 

@@ -211,7 +211,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 setLaunchStatus(`Checking Java ${requiredJava}…`);
                 // Resolve-or-download in one authoritative step. Passing the install's
                 // current path as the preferred candidate keeps a valid user override.
-                const ensure = await window.launcher.java.ensure(requiredJava, installation.customJavaPath);
+                const ensure = await window.launcher.java.ensure(requiredJava, installation.customJavaPath, installation.path);
                 if (!ensure.success || !ensure.path) {
                     setLaunchError(`Java ${requiredJava} is required but could not be prepared: ${ensure.error ?? 'unknown error'}`);
                     setIsLaunching(false);
