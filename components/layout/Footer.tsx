@@ -13,7 +13,7 @@ import { isActivelyDownloading } from '../../utils/downloadState';
 
 const DiscordButton: React.FC = () => {
     const [onlineCount, setOnlineCount] = useState<number | null>(null);
-    const [inviteUrl, setInviteUrl] = useState<string>('hhttps://discord.gg/SXbkYpU');
+    const [inviteUrl, setInviteUrl] = useState<string>('https://discord.gg/SXbkYpU');
 
     useEffect(() => {
         fetch('https://discordapp.com/api/guilds/100173352475303936/widget.json')
@@ -191,27 +191,19 @@ interface SciFiPlayButtonProps {
     isDownloading?: boolean;
     statusLabel?: string | null;
     onClick: () => void;
-    onUpdateComplete: () => void;
 }
 
-const SciFiPlayButton: React.FC<SciFiPlayButtonProps> = ({ isUpdating, isDownloading, statusLabel, onClick, onUpdateComplete }) => {
+const SciFiPlayButton: React.FC<SciFiPlayButtonProps> = ({ isUpdating, isDownloading, statusLabel, onClick }) => {
     const [progress, setProgress] = useState(0);
 
     useEffect(() => {
         if (isUpdating) {
+            // Cosmetic only: performLaunch owns isLaunching.  This used to call
+            // completeLaunching after ~5 s, re-enabling the button while Java was
+            // still being checked/downloaded, so a second click double-launched.
             setProgress(0);
             const interval = setInterval(() => {
-                setProgress(prev => {
-                    const next = prev + 1;
-                    if (next >= 100) {
-                        clearInterval(interval);
-                        setTimeout(() => {
-                            onUpdateComplete();
-                        }, 1000);
-                        return 100;
-                    }
-                    return next;
-                });
+                setProgress(prev => (prev >= 95 ? 95 : prev + 1));
             }, 40);
 
             return () => {
@@ -220,7 +212,7 @@ const SciFiPlayButton: React.FC<SciFiPlayButtonProps> = ({ isUpdating, isDownloa
         } else {
             setProgress(0);
         }
-    }, [isUpdating, onUpdateComplete]);
+    }, [isUpdating]);
 
     const buttonClipPathId = "scifi-button-clip-path";
 
@@ -278,7 +270,7 @@ const SciFiPlayButton: React.FC<SciFiPlayButtonProps> = ({ isUpdating, isDownloa
 
 
 const Footer: React.FC = () => {
-  const { navigate, isLaunching, launchStatus, openLaunchModal, completeLaunching, serverPanelEnabled } = useApp();
+  const { navigate, isLaunching, launchStatus, openLaunchModal, serverPanelEnabled } = useApp();
   const { installations, servers, selectedInstallationId, selectedServer, downloadStatuses, setSelectedInstallationId, setSelectedServerId } = useData();
 
   const availableInstallations = installations.filter(
@@ -321,7 +313,6 @@ const Footer: React.FC = () => {
                 isDownloading={isActiveDownloading}
                 statusLabel={launchStatus}
                 onClick={handleLaunchClick}
-                onUpdateComplete={completeLaunching}
             />
 
             {serverPanelEnabled && (

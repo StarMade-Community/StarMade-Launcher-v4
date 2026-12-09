@@ -125,10 +125,16 @@ process.stderr.on('error', (err: NodeJS.ErrnoException) => { if (err.code !== 'E
 process.on('uncaughtException', (err: NodeJS.ErrnoException) => {
   // Silently swallow broken-pipe errors that bubble up during quit/update.
   if (err.code === 'EPIPE') return;
-  // For every other uncaught exception let Electron show its error dialog
-  // by re-throwing (Electron's default uncaughtException handler then picks
-  // it up — don't call dialog.showErrorBox here to avoid double-dialogs).
-  throw err;
+  // Having a listener disables Electron's default error dialog, and re-throwing
+  // from here makes Node exit immediately (code 7) — the launcher would just
+  // vanish.  Log it somewhere the user can find and show it instead.
+  const detail = err.stack ?? String(err);
+  try {
+    fs.appendFileSync(path.join(app.getPath('userData'), 'main-errors.log'), `[${new Date().toISOString()}] ${detail}\n\n`);
+  } catch { /* nothing more we can do */ }
+  try {
+    dialog.showErrorBox('StarMade Launcher error', `${detail}\n\nThis was also written to main-errors.log in the launcher data folder.`);
+  } catch { /* nothing more we can do */ }
 });
 
 // ─── macOS ANGLE/EGL noise suppression ───────────────────────────────────────
@@ -306,6 +312,13 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
   });
+  // ready-to-show is unreliable with transparent windows / GPU trouble; never
+  // leave an invisible launcher holding the single-instance lock.
+  const showFallback = setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) mainWindow.show();
+  }, 5_000);
+  mainWindow.once('show', () => clearTimeout(showFallback));
+  mainWindow.once('closed', () => clearTimeout(showFallback));
 
   // Notify the renderer whenever the maximized state changes
   mainWindow.on('maximize', () => {

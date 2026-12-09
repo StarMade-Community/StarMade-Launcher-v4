@@ -140,7 +140,10 @@ import tar from 'tar-stream';
 import { createGunzip } from 'zlib';
 import { createHash } from 'crypto';
 
-const execFileAsync = promisify(execFile);
+const execFileRaw = promisify(execFile);
+/** Java probes get a timeout so one hung/AV-blocked JVM can't stall every launch. */
+const execFileAsync = (file: string, args: string[]) =>
+	execFileRaw(file, args, { timeout: 15_000, windowsHide: true });
 
 /**
  * Look up the Adoptium release asset for the specified Java version.
@@ -162,7 +165,7 @@ export async function getAdoptiumAsset(version: JavaVersion, forceX64 = false): 
 	const url = `https://api.adoptium.net/v3/assets/latest/${version}/hotspot`
 		+ `?os=${platform}&architecture=${arch}&image_type=jre`;
 
-	const res = await fetch(url, { headers: { accept: 'application/json' } });
+	const res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
 	if (!res.ok) throw new Error(`Failed to query Adoptium API: HTTP ${res.status}`);
 
 	const assets = await res.json() as Array<{ binary?: { package?: { link?: string; checksum?: string } } }>;
@@ -231,7 +234,7 @@ function downloadFile(
 			reject(err);
 		};
 
-		https.get(url, (response) => {
+		const req = https.get(url, (response) => {
 			// Handle redirects (301 Moved Permanently, 302 Found, 303 See Other,
 			//                    307 Temporary Redirect, 308 Permanent Redirect)
 			const status = response.statusCode ?? 0;
@@ -280,7 +283,9 @@ function downloadFile(
 				file.close();
 				resolve();
 			});
-		}).on('error', fail);
+		}).on('error', fail)
+			// Idle timeout: a stalled connection otherwise never errors and the launch hangs.
+			.setTimeout(30_000, () => req.destroy(new Error(`Download stalled: ${url}`)));
 	});
 }
 
@@ -765,7 +770,7 @@ export async function detectSystemJava(): Promise<Array<{ version: string; path:
 		const arch = parseJavaBitness(stderr);
 		if (version && arch !== 32) {
 			const { stdout } = await execFileAsync(process.platform === 'win32' ? 'where' : 'which', ['java']);
-			const javaPath = stdout.trim().split('\n')[0];
+			const javaPath = stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
 
 			// Only add if not already in results
 			if (!results.some(r => r.path === javaPath)) {

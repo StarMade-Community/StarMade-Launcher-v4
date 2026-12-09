@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-const MIN_MEMORY = 4096; // 4GB
+const MIN_MEMORY = 2048; // 2GB
 const WARNING_THRESHOLD = 16384; // 16GB — warn above this
 const STEP = 1024; // 1GB
 
@@ -15,8 +15,8 @@ const MemorySlider: React.FC<MemorySliderProps> = ({ value, onChange }) => {
     useEffect(() => {
         if (window.launcher?.app?.getSystemMemory) {
             window.launcher.app.getSystemMemory().then((totalMb) => {
-                // Floor to nearest GB, minimum 4GB
-                const flooredMb = Math.max(MIN_MEMORY, Math.floor(totalMb / STEP) * STEP);
+                // Floor to nearest GB; keep max > min so the slider math never divides by zero
+                const flooredMb = Math.max(MIN_MEMORY + STEP, Math.floor(totalMb / STEP) * STEP);
                 setMaxMemory(flooredMb);
             }).catch(() => {
                 // Fall back to 16GB if unavailable

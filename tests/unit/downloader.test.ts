@@ -5,7 +5,7 @@ import os     from 'os';
 import path   from 'path';
 import crypto from 'crypto';
 
-import { startDownload } from '../../electron/downloader.js';
+import { startDownload, isInsideDir } from '../../electron/downloader.js';
 
 // ─── Fake CDN ────────────────────────────────────────────────────────────────
 //
@@ -169,4 +169,17 @@ describe('startDownload', () => {
 
     fs.rmSync(dir, { recursive: true, force: true });
   }, 20_000);
+});
+
+describe('isInsideDir', () => {
+  it('accepts normal manifest paths and rejects ones that escape the install', () => {
+    const root = path.join(os.tmpdir(), 'sm-install');
+    expect(isInsideDir(root, './StarMade.jar')).toBe(true);
+    expect(isInsideDir(root, './data/config/x.cfg')).toBe(true);
+    expect(isInsideDir(root, './../evil.bat')).toBe(false);
+    expect(isInsideDir(root, './data/../../evil.bat')).toBe(false);
+    // Leading '/' is split away and joined under the install, so it stays contained.
+    expect(isInsideDir(root, '/etc/passwd')).toBe(true);
+    expect(isInsideDir(root, './')).toBe(false);
+  });
 });

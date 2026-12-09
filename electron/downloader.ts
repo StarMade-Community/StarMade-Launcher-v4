@@ -110,6 +110,13 @@ function parseChecksums(text: string): ChecksumEntry[] {
   return entries;
 }
 
+/** True when manifest path `relPath` resolves to somewhere strictly inside `dir`. */
+export function isInsideDir(dir: string, relPath: string): boolean {
+  const root = path.resolve(dir);
+  const resolved = path.resolve(root, ...relPath.replace(/^\.\//, '').split('/'));
+  return resolved.startsWith(root + path.sep);
+}
+
 // ─── Local file SHA-1 verification ───────────────────────────────────────────
 
 function sha1File(filePath: string): Promise<string> {
@@ -352,6 +359,9 @@ export async function startDownload(
     const entries      = parseChecksums(checksumText);
 
     if (entries.length === 0) throw new Error('Checksum manifest is empty or could not be parsed');
+    // The manifest arrives over plain HTTP; never let an entry write outside the install.
+    const unsafe = entries.find(e => !isInsideDir(targetDir, e.relativePath));
+    if (unsafe) throw new Error(`Checksum manifest contains an unsafe path: ${unsafe.relativePath}`);
 
     // ── Step 2: Verify local copies ──────────────────────────────────────────
     emit('checksums', { percent: 0, bytesReceived: 0, totalBytes: 0, filesDownloaded: 0, totalFiles: entries.length, currentFile: 'Verifying local files…' });

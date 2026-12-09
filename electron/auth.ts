@@ -165,6 +165,9 @@ function httpsPost(url: string, formData: Record<string, string>): Promise<HttpR
     );
 
     req.on('error', reject);
+    // Without this a stalled connection leaves login (and Play, which refreshes
+    // the token first) spinning forever.
+    req.setTimeout(15_000, () => req.destroy(new Error('Request timed out')));
     req.write(postBody);
     req.end();
   });

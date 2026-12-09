@@ -17,6 +17,7 @@ import path from 'node:path';
 import {
   buildLaunchArgs,
   isStderrError,
+  memoryArgs,
   parseStarMadeLogLine,
   readChatFile,
   redactLaunchArgs,
@@ -207,5 +208,18 @@ describe('readChatFile', () => {
   it('rejects a directory', () => {
     const root = makeInstallation('x\n');
     expect(() => readChatFile(root, '.', 4096)).toThrow();
+  });
+});
+
+describe('memoryArgs', () => {
+  it('caps the 8 GB default to 75% of RAM and starts the heap small on low-RAM PCs', () => {
+    expect(memoryArgs(8192, 8192, 8192)).toEqual(['-Xms1024M', '-Xmx6144M']);
+    expect(memoryArgs(8192, 8192, 4096)).toEqual(['-Xms1024M', '-Xmx3072M']);
+  });
+
+  it('leaves Xmx alone when RAM is plentiful and never lets Xms exceed Xmx', () => {
+    expect(memoryArgs(8192, 8192, 32768)).toEqual(['-Xms1024M', '-Xmx8192M']);
+    expect(memoryArgs(512, 2048, 32768)).toEqual(['-Xms512M', '-Xmx2048M']);
+    expect(memoryArgs(4096, 8192, 512)).toEqual(['-Xms512M', '-Xmx512M']);
   });
 });

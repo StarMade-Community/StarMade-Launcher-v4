@@ -687,24 +687,6 @@ export async function downloadModForInstallation(options: {
   return listed;
 }
 
-function removeExistingModsForResource(
-  installationPath: string,
-  launcherDir: string,
-  metadataStore: ModMetadataStore,
-  resourceId: number,
-): void {
-  const existing = listModsForInstallation(installationPath, launcherDir, metadataStore).mods;
-  for (const mod of existing) {
-    if (mod.resourceId !== resourceId) continue;
-    removeModForInstallation({
-      installationPath,
-      launcherDir,
-      relativePath: mod.relativePath,
-      metadataStore,
-    });
-  }
-}
-
 export async function installOrUpdateSmdModForInstallation(options: {
   installationPath: string;
   launcherDir: string;
@@ -722,9 +704,13 @@ export async function installOrUpdateSmdModForInstallation(options: {
   const resourceName = catalog.find((item) => item.resourceId === resourceId)?.name ?? `smd-${resourceId}`;
   const preferredFileName = sanitizeModFileName(`${resourceName}-v${version}.jar`, `smd-${resourceId}`);
 
-  removeExistingModsForResource(installationPath, launcherDir, metadataStore, resourceId);
+  // Download the new jar before removing the old one(s): a failed download must
+  // not leave the user with no mod at all.  New files get a unique name, so the
+  // snapshot below never includes the fresh download.
+  const previous = listModsForInstallation(installationPath, launcherDir, metadataStore).mods
+    .filter((mod) => mod.resourceId === resourceId);
 
-  return downloadModForInstallation({
+  const record = await downloadModForInstallation({
     installationPath,
     launcherDir,
     downloadUrl,
@@ -734,6 +720,11 @@ export async function installOrUpdateSmdModForInstallation(options: {
     smdVersion: version,
     metadataStore,
   });
+
+  for (const mod of previous) {
+    removeModForInstallation({ installationPath, launcherDir, relativePath: mod.relativePath, metadataStore });
+  }
+  return record;
 }
 
 function resolveManagedModPath(installationRoot: string, relativePath: string): string {

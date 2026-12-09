@@ -55,6 +55,12 @@ function load(): void {
   } catch (err) {
     console.error('[store] Failed to load store, starting fresh:', err);
     _data = { __version: STORE_VERSION };
+    // Keep the unreadable file instead of letting the next save overwrite it,
+    // so installations/accounts can still be recovered by hand.
+    try {
+      const filePath = getStorePath();
+      if (fs.existsSync(filePath)) fs.renameSync(filePath, `${filePath}.corrupt-${Date.now()}`);
+    } catch { /* best effort */ }
   }
 }
 

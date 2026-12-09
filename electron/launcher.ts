@@ -8,6 +8,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import { app, shell } from 'electron';
 import { getRequiredJavaVersion, getJvmArgsForJava, MACOS_CLIENT_ARGS, resolveJavaPath, checkJavaExecutable, isX64Java, requiresX64Java, usesLegacyLwjgl } from './java.js';
 import { BrowserWindow } from 'electron';
@@ -399,6 +400,18 @@ export function redactLaunchArgs(args: string[], authToken?: string): string[] {
 }
 
 /**
+ * -Xms/-Xmx clamped to this machine.  The UI defaults to 8 GB with Xms == Xmx,
+ * which makes the JVM commit the whole heap up front and fail outright
+ * ("Could not reserve enough space for object heap") on low-RAM PCs.
+ * Cap Xmx at 75% of physical RAM and start the heap small; the JVM grows it.
+ */
+export function memoryArgs(minMemory: number, maxMemory: number, totalMb = Math.floor(os.totalmem() / 1024 / 1024)): string[] {
+  const xmx = Math.max(512, Math.min(maxMemory, Math.floor(totalMb * 0.75)));
+  const xms = Math.min(minMemory, xmx, 1024);
+  return [`-Xms${xms}M`, `-Xmx${xmx}M`];
+}
+
+/**
  * Launch StarMade or a StarMade server as a child process.
  */
 export async function launchGame(options: LaunchOptions): Promise<LaunchResult> {
@@ -512,8 +525,7 @@ export async function launchGame(options: LaunchOptions): Promise<LaunchResult> 
     // Build JVM arguments
     const jvmArgList = [
       ...getJvmArgsForJava(requiredJavaVersion),
-      `-Xms${minMemory}M`,
-      `-Xmx${maxMemory}M`,
+      ...memoryArgs(minMemory, maxMemory),
     ];
 
     // macOS + GLFW/LWJGL3 requires -XstartOnFirstThread for client launches.
@@ -659,6 +671,13 @@ export async function launchGame(options: LaunchOptions): Promise<LaunchResult> 
       runningProcesses.delete(installationId);
       quitLauncherIfIdle();
     });
+
+    // spawn() failures (ENOENT/EACCES/AV block) leave pid undefined and only
+    // surface via the async 'error' event; report them instead of "success".
+    if (child.pid === undefined) {
+      const err = await new Promise<Error>((resolve) => child.once('error', resolve));
+      return { success: false, error: `Could not start Java (${javaPath}): ${err.message}` };
+    }
 
     return {
       success: true,

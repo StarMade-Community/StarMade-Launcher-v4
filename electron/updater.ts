@@ -345,8 +345,13 @@ export async function downloadUpdate(
     isExe ? UPDATE_EXE_NAME : isAppImage ? UPDATE_APPIMAGE_NAME : UPDATE_FILE_NAME,
   );
 
-  // Remove a stale partial download if present
+  // Download to a .part file and only rename it into place once complete and
+  // validated: applyPendingUpdate() swaps in whatever app_update.asar exists,
+  // so a truncated file there (dropped connection, launcher closed mid-download)
+  // would brick the launcher on the next start.
+  const partPath = `${destPath}.part`;
   try { fs.unlinkSync(destPath); } catch { /* ignore */ }
+  try { fs.unlinkSync(partPath); } catch { /* ignore */ }
 
   const res = await httpGetStream(assetUrl);
 
@@ -354,7 +359,7 @@ export async function downloadUpdate(
   let bytesReceived = 0;
 
   await new Promise<void>((resolve, reject) => {
-    const writeStream = fs.createWriteStream(destPath);
+    const writeStream = fs.createWriteStream(partPath);
 
     res.on('data', (chunk: Buffer) => {
       bytesReceived += chunk.length;
@@ -366,13 +371,22 @@ export async function downloadUpdate(
     writeStream.on('finish', resolve);
     writeStream.on('error', reject);
     res.on('error', reject);
+    res.on('aborted', () => reject(new Error('Update download was interrupted')));
+  }).catch((err) => {
+    try { fs.unlinkSync(partPath); } catch { /* ignore */ }
+    throw err;
   });
+
+  if (totalBytes > 0 && bytesReceived !== totalBytes) {
+    try { fs.unlinkSync(partPath); } catch { /* ignore */ }
+    throw new Error(`Update download incomplete (${bytesReceived} of ${totalBytes} bytes)`);
+  }
 
   // Validate that the downloaded file is actually an ASAR archive.
   // ASAR files start with a 4-byte LE uint32 header size. If we got
   // an HTML error page or a JSON API response instead, catch it now
   // rather than crashing on next launch.
-  const fd = fs.openSync(destPath, 'r');
+  const fd = fs.openSync(partPath, 'r');
   let firstByte: number;
   let fileSize: number;
   let header: Buffer;
@@ -388,13 +402,13 @@ export async function downloadUpdate(
     // Windows PE executables start with the 'MZ' magic (0x4D 0x5A).  Reject
     // an HTML error page or JSON API response that slipped through.
     if (fileSize < 1024 || firstByte !== 0x4D /* M */) {
-      try { fs.unlinkSync(destPath); } catch { /* ignore */ }
+      try { fs.unlinkSync(partPath); } catch { /* ignore */ }
       throw new Error(`Downloaded file is not a valid Windows executable (first byte: 0x${firstByte.toString(16)}, size: ${fileSize})`);
     }
   } else if (isAppImage) {
     // AppImages are ELF executables: magic 0x7F 'E' 'L' 'F'.
     if (fileSize < 1024 || header.readUInt32BE(0) !== 0x7F454C46) {
-      try { fs.unlinkSync(destPath); } catch { /* ignore */ }
+      try { fs.unlinkSync(partPath); } catch { /* ignore */ }
       throw new Error(`Downloaded file is not a valid AppImage (first byte: 0x${firstByte.toString(16)}, size: ${fileSize})`);
     }
   } else {
@@ -403,11 +417,12 @@ export async function downloadUpdate(
     // A quick sanity check: the file must not start with '<' (HTML)
     // or '{' at byte 0 (raw JSON), and must be > 1 KB.
     if (fileSize < 1024 || firstByte === 0x3C /* < */ || firstByte === 0x7B /* { */) {
-      try { fs.unlinkSync(destPath); } catch { /* ignore */ }
+      try { fs.unlinkSync(partPath); } catch { /* ignore */ }
       throw new Error(`Downloaded file is not a valid ASAR package (first byte: 0x${firstByte.toString(16)}, size: ${fileSize})`);
     }
   }
 
+  fs.renameSync(partPath, destPath);
   return destPath;
 }
 
