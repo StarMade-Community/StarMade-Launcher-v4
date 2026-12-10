@@ -52,6 +52,9 @@ jobs:
 
   # ─── Build for macOS (both architectures) ────────────────────────────────
   #
+  # The universal zip (arm64 + x64 in one .app) is what goes in the Steam macOS
+  # depot: Steam can't split macOS depots by CPU.
+  #
   # One job builds arm64 AND x64: the arch arrays in package.json's
   # build.mac.target already cover both, and electron-builder's --arm64/--x64
   # CLI flags do not override them. A second job only duplicated the work and
@@ -89,6 +92,7 @@ jobs:
             release/StarMade-Launcher-macOS-arm64.zip
             release/StarMade-Launcher-macOS-x64.dmg
             release/StarMade-Launcher-macOS-x64.zip
+            release/StarMade-Launcher-macOS-universal.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -212,6 +216,7 @@ jobs:
           - **Windows:** \`StarMade-Launcher.exe\`
           - **macOS (Apple Silicon):** \`StarMade-Launcher-macOS-arm64.dmg\` / \`.zip\`
           - **macOS (Intel):** \`StarMade-Launcher-macOS-x64.dmg\` / \`.zip\`
+          - **macOS (Universal, used for Steam):** \`StarMade-Launcher-macOS-universal.zip\`
           - **Linux:** \`StarMade-Launcher.AppImage\`
 
           ### Installation
@@ -267,6 +272,7 @@ jobs:
           echo "- ✅ Windows (x64)" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ macOS (Apple Silicon / arm64)" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ macOS (Intel / x64)" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ macOS (Universal, for Steam)" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ Linux (x64)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Next Steps" >> $GITHUB_STEP_SUMMARY

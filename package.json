@@ -1,7 +1,7 @@
 {
   "name": "starmade-launcher",
   "private": true,
-  "version": "4.2.25",
+  "version": "4.2.26",
   "description": "StarMade Launcher",
   "author": "Schine GmbH & StarMade Contributors",
   "type": "module",
@@ -97,7 +97,8 @@
           "target": "zip",
           "arch": [
             "arm64",
-            "x64"
+            "x64",
+            "universal"
           ]
         }
       ],
