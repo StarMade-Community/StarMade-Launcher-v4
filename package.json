@@ -106,18 +106,20 @@
       "icon": "build/icon.icns"
     },
     "linux": {
-      "artifactName": "StarMade-Launcher.${ext}",
+      "artifactName": "StarMade-Launcher-linux-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
           "arch": [
             "x64"
+            "arm64"
           ]
         },
         {
           "target": "dir",
           "arch": [
             "x64"
+            "arm64"
           ]
         }
       ],
